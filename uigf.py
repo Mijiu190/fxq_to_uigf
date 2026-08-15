@@ -21,7 +21,7 @@ def get_time_zone(uid):  # 根据uid映射得到时区
 def check_md5():  # 联网校对物品id字典是否有更新
     is_latest = False
     try:
-        with open("zh-cn.json", "r") as f:
+        with open("zh-cn.json", "r", encoding="utf-8") as f:
             file = f.read().encode("utf-8")
             file_md5 = md5(file).hexdigest()
             md5_list = loads(get("https://api.uigf.org/md5/genshin").text)
@@ -29,25 +29,50 @@ def check_md5():  # 联网校对物品id字典是否有更新
             is_latest = (file_md5 == latest_md5)
     except IOError:  # 检查字典是否存在
         is_latest = False
+    except UnicodeDecodeError: # fallback for reading if it was gbk
+        try:
+            with open("zh-cn.json", "r", encoding="gbk") as f:
+                file = f.read().encode("utf-8")
+                file_md5 = md5(file).hexdigest()
+                md5_list = loads(get("https://api.uigf.org/md5/genshin").text)
+                latest_md5 = md5_list["chs"]
+                is_latest = (file_md5 == latest_md5)
+        except IOError:
+            is_latest = False
+    
     if not is_latest:  # 如果字典有更新或不存在，则更新id字典
         print("正在更新字典……")
         new_json = get("https://api.uigf.org/dict/genshin/chs.json").text
-        with open("zh-cn.json", "w", encoding="gbk") as f0:
+        with open("zh-cn.json", "w", encoding="utf-8") as f0:
             f0.write(new_json)
 
 
-def read(gatcha_type, uid, excel_name, sheet_name, dictionary, uigf_list):  # dictionary:字典列表
-    sheet = read_excel(excel_name, sheet_name=sheet_name)
+def load_json_with_fallback(filepath):
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            return load(f)
+    except UnicodeDecodeError:
+        with open(filepath, "r", encoding="gbk") as f:
+            return load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def read(gatcha_type, excel_name, sheet_name, dictionary, uigf_list):  # dictionary:字典列表
+    try:
+        sheet = read_excel(excel_name, sheet_name=sheet_name)
+    except ValueError:
+        # 兼容旧版本表格可能没有集录祈愿的情况
+        return
+        
     for row in sheet.index.values:
         data = {
-            "uigf_gacha_type": gatcha_type,
-            "uid": uid,
             "gacha_type": gatcha_type,
-            "item_id": str(dictionary[str(sheet.iloc[row, 1])]),
+            "uigf_gacha_type": gatcha_type,
+            "item_id": str(dictionary.get(str(sheet.iloc[row, 1]), "")),
             "count": "1",
             "time": str(sheet.iloc[row, 0]),
             "name": str(sheet.iloc[row, 1]),
-            "lang": "zh-cn",
             "item_type": str(sheet.iloc[row, 2]),
             "rank_type": str(sheet.iloc[row, 3]),
             "id": str(sheet.iloc[row, 6])
@@ -66,20 +91,26 @@ def output_uigf(excel, dictionary):  # 输出uigf
     lists = []
     read_uid = search(r"[0-9]{9}", excel).group()
     info = {
-        "uid": read_uid,
-        "lang": "zh-cn",
         "export_timestamp": int(time()),
         "export_app": "非小酋",
         "export_app_version": "v1.0",
-        "uigf_version": "v2.4",
-        "region_time_zone": get_time_zone(read_uid)
+        "version": "v4.2"
     }
-    read("100", read_uid, excel, "新手祈愿", dictionary, lists)
-    read("200", read_uid, excel, "常驻祈愿", dictionary, lists)
-    read("301", read_uid, excel, "角色活动祈愿", dictionary, lists)
-    read("302", read_uid, excel, "武器活动祈愿", dictionary, lists)
-    output = {"info": info, "list": lists}
-    with open(read_uid + '.json', 'w', encoding="gbk") as f2:
+    read("100", excel, "新手祈愿", dictionary, lists)
+    read("200", excel, "常驻祈愿", dictionary, lists)
+    read("301", excel, "角色活动祈愿", dictionary, lists)
+    read("302", excel, "武器活动祈愿", dictionary, lists)
+    read("500", excel, "集录祈愿", dictionary, lists)
+
+    hk4e_data = [{
+        "uid": read_uid,
+        "timezone": get_time_zone(read_uid),
+        "lang": "zh-cn",
+        "list": lists
+    }]
+
+    output = {"info": info, "hk4e": hk4e_data}
+    with open(read_uid + '.json', 'w', encoding="utf-8") as f2:
         f2.write(dumps(output, ensure_ascii=False, indent=4))
         print(read_uid + "导出完成")
 
@@ -88,8 +119,10 @@ if __name__ == "__main__":
     root = Tk()
     root.withdraw()
 
-    with open("zh-cn.json", "r", encoding="gbk") as f1:
-        trans_list = load(f1)
+    check_md5()
+
+    trans_list = load_json_with_fallback("zh-cn.json")
+
     excels = get_excels(filedialog.askdirectory(title="请选择抽卡记录表所在的文件夹"))
     xl_list = []
     for i in excels:
