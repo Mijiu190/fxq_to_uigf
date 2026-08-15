@@ -1,6 +1,6 @@
 from json import load, loads, dumps
 from re import search
-from time import time
+from time import time, strftime, localtime
 from hashlib import md5
 from pandas import read_excel
 from requests import get
@@ -90,29 +90,46 @@ def get_excels(path):  # 获取文件夹中的抽卡记录表
 def output_uigf(excel, dictionary):  # 输出uigf
     lists = []
     read_uid = search(r"[0-9]{9}", excel).group()
-    info = {
-        "export_timestamp": int(time()),
-        "export_app": "非小酋",
-        "export_app_version": "v1.0",
-        "version": "v4.2"
-    }
+    
     read("100", excel, "新手祈愿", dictionary, lists)
     read("200", excel, "常驻祈愿", dictionary, lists)
     read("301", excel, "角色活动祈愿", dictionary, lists)
     read("302", excel, "武器活动祈愿", dictionary, lists)
     read("500", excel, "集录祈愿", dictionary, lists)
 
+    # v4.2 format
+    info_v4 = {
+        "export_timestamp": int(time()),
+        "export_app": "非小酋",
+        "export_app_version": "v1.0",
+        "version": "v4.2"
+    }
     hk4e_data = [{
         "uid": read_uid,
         "timezone": get_time_zone(read_uid),
         "lang": "zh-cn",
         "list": lists
     }]
+    output_v4 = {"info": info_v4, "hk4e": hk4e_data}
+    with open(read_uid + '_v4.2.json', 'w', encoding="utf-8") as f:
+        f.write(dumps(output_v4, ensure_ascii=False, indent=4))
 
-    output = {"info": info, "hk4e": hk4e_data}
-    with open(read_uid + '.json', 'w', encoding="utf-8") as f2:
-        f2.write(dumps(output, ensure_ascii=False, indent=4))
-        print(read_uid + "导出完成")
+    # v3.0 format
+    info_v3 = {
+        "uid": read_uid,
+        "lang": "zh-cn",
+        "export_timestamp": int(time()),
+        "export_time": strftime("%Y-%m-%d %H:%M:%S", localtime()),
+        "export_app": "非小酋",
+        "export_app_version": "v1.0",
+        "uigf_version": "v3.0",
+        "region_time_zone": get_time_zone(read_uid)
+    }
+    output_v3 = {"info": info_v3, "list": lists}
+    with open(read_uid + '_v3.0.json', 'w', encoding="utf-8") as f:
+        f.write(dumps(output_v3, ensure_ascii=False, indent=4))
+
+    print(read_uid + " 导出完成 (v3.0 & v4.2)")
 
 
 if __name__ == "__main__":
